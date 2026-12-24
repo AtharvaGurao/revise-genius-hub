@@ -25,13 +25,24 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    // Identify the caller so we only ever touch their own data
+    const token = (req.headers.get('Authorization') || '').replace('Bearer ', '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
+    if (authError || !user) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     // Get PDF context
     let pdfContext = 'NCERT textbooks for Indian Class XI-XII';
     if (scope === 'selected' && pdfIds && pdfIds.length > 0) {
       const { data: pdfs } = await supabase
         .from('pdfs')
         .select('title')
-        .in('id', pdfIds);
+        .in('id', pdfIds)
+        .eq('user_id', user.id);
       
       if (pdfs && pdfs.length > 0) {
         pdfContext = pdfs.map(p => p.title).join(', ');
