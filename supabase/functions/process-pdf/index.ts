@@ -75,15 +75,29 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    // Identify the caller so we only ever touch their own data
+    const token = (req.headers.get('Authorization') || '').replace('Bearer ', '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
+    if (authError || !user) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     // Get PDF metadata
     const { data: pdfData, error: pdfError } = await supabase
       .from('pdfs')
       .select('*')
       .eq('id', pdfId)
+      .eq('user_id', user.id)
       .single();
 
     if (pdfError || !pdfData) {
-      throw new Error('PDF not found');
+      return new Response(
+        JSON.stringify({ error: 'PDF not found' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
 
     // Download PDF from storage

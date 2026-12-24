@@ -69,11 +69,38 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    // Identify the caller so we only ever touch their own data
+    const token = (req.headers.get('Authorization') || '').replace('Bearer ', '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
+    if (authError || !user) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // A PDF the caller names must be one they uploaded
+    if (pdfId) {
+      const { data: ownPdf } = await supabase
+        .from('pdfs')
+        .select('id')
+        .eq('id', pdfId)
+        .eq('user_id', user.id)
+        .maybeSingle();
+      if (!ownPdf) {
+        return new Response(
+          JSON.stringify({ error: 'PDF not found' }),
+          { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
     // Get conversation history
     const { data: messages } = await supabase
       .from('chat_messages')
       .select('*')
       .eq('conversation_id', conversationId)
+      .eq('user_id', user.id)
       .order('created_at', { ascending: true })
       .limit(10);
 
@@ -98,6 +125,7 @@ serve(async (req) => {
         query_embedding: queryEmbedding,
         match_threshold: 0.7,
         match_count: 5,
+        filter_user_id: user.id,
         filter_pdf_id: pdfId || null,
       });
 
@@ -121,6 +149,7 @@ serve(async (req) => {
         .from('pdfs')
         .select('title')
         .eq('id', pdfId)
+        .eq('user_id', user.id)
         .single();
       
       if (pdfData) {
